@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>HTML Formatter</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Courier New', monospace;
+    background: #0f0e17;
+    color: #f4f0eb;
+    min-height: 100vh;
+    padding: 2rem;
+  }
+  h1 {
+    font-family: sans-serif;
+    font-size: 1.1rem;
+    color: #e8c547;
+    margin-bottom: 1.5rem;
+    font-weight: 500;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+    height: calc(100vh - 7rem);
+  }
+  .box {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  label {
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: #7a7590;
+    font-family: sans-serif;
+  }
+  textarea {
+    flex: 1;
+    background: #1a1827;
+    border: 1px solid rgba(255,255,255,0.07);
+    border-radius: 12px;
+    color: #f4f0eb;
+    font-family: 'Courier New', monospace;
+    font-size: 0.8rem;
+    padding: 1rem;
+    resize: none;
+    outline: none;
+    line-height: 1.6;
+  }
+  textarea:focus { border-color: rgba(232,197,71,0.4); }
+  .btn-row {
+    display: flex;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+    flex-wrap: wrap;
+  }
+  button {
+    padding: 0.6rem 1.2rem;
+    border-radius: 8px;
+    border: none;
+    font-family: sans-serif;
+    font-size: 0.85rem;
+    cursor: pointer;
+    transition: opacity 0.15s;
+  }
+  button:hover { opacity: 0.85; }
+  .btn-primary { background: #e8c547; color: #0f0e17; font-weight: 600; }
+  .btn-secondary { background: #242236; color: #f4f0eb; border: 1px solid rgba(255,255,255,0.1); }
+  .status {
+    font-family: sans-serif;
+    font-size: 0.78rem;
+    color: #4caf7d;
+    min-height: 1.2em;
+  }
+  .status.error { color: #e05c5c; }
+</style>
+</head>
+<body>
+
+<h1>HTML Formatter — dağınık → düzenli girintili</h1>
+
+<div class="grid">
+  <div class="box">
+    <label>Giriş (yapıştır)</label>
+    <textarea id="input" placeholder="HTML kodunu buraya yapıştır..."></textarea>
+  </div>
+  <div class="box">
+    <div class="btn-row">
+      <button class="btn-primary" onclick="format()">Formatla →</button>
+      <button class="btn-secondary" onclick="minify()">Sıkıştır</button>
+      <button class="btn-secondary" onclick="copyOutput()">Kopyala</button>
+      <button class="btn-secondary" onclick="clearAll()">Temizle</button>
+    </div>
+    <div class="status" id="status"></div>
+    <label>Çıkış</label>
+    <textarea id="output" readonly placeholder="Sonuç burada görünecek..."></textarea>
+  </div>
+</div>
+
+<script>
+const INDENT = '  ';
+
+// Void (self-closing) elementler
+const VOID = new Set(['area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr']);
+
+// Inline elementler — bunlar için satır sonu yapma
+const INLINE = new Set(['a','abbr','acronym','b','bdo','big','br','button','cite','code','dfn','em','i','img','input','kbd','label','map','object','output','q','samp','select','small','span','strong','sub','sup','textarea','time','tt','var']);
+
+// İçeriği korunacak elementler (script, style, pre)
+const PRESERVE = new Set(['script','style','pre','textarea']);
+
+function tokenize(html) {
+  const tokens = [];
+  const re = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\/([a-zA-Z][^\s>]*)>|<([a-zA-Z][^\s>/]*)(\s[^>]*)?\/?>|([^<]+)/g;
+  let m;
+  while ((m = re.exec(html)) !== null) {
+    if (m[0].startsWith('<!--') || m[0].startsWith('<![')) {
+      tokens.push({ type: 'comment', raw: m[0] });
+    } else if (m[1]) {
+      tokens.push({ type: 'close', tag: m[1].toLowerCase(), raw: m[0] });
+    } else if (m[2]) {
+      const tag = m[2].toLowerCase();
+      const selfClose = m[0].endsWith('/>') || VOID.has(tag);
+      tokens.push({ type: selfClose ? 'void' : 'open', tag, raw: m[0] });
+    } else if (m[4]) {
+      const text = m[4];
+      if (text.trim()) tokens.push({ type: 'text', raw: text });
+    }
+  }
+  return tokens;
+}
+
+function format() {
+  const input = document.getElementById('input').value;
+  const status = document.getElementById('status');
+
+  if (!input.trim()) {
+    status.textContent = 'Önce HTML yapıştır.';
+    status.className = 'status error';
+    return;
+  }
+
+  try {
+    const tokens = tokenize(input);
+    let out = '';
+    let depth = 0;
+    let preserveDepth = -1;
+    let preserveBuffer = '';
+
+    const ind = (d) => INDENT.repeat(Math.max(0, d));
+
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+
+      // İçerik korumalı mod
+      if (preserveDepth >= 0) {
+        if (tok.type === 'close' && PRESERVE.has(tok.tag) && depth - 1 === preserveDepth) {
+          out += preserveBuffer;
+          out += '\n' + ind(depth - 1) + tok.raw;
+          depth--;
+          preserveDepth = -1;
+          preserveBuffer = '';
+        } else {
+          preserveBuffer += tok.raw;
+          if (tok.type === 'open') depth++;
+          if (tok.type === 'close') depth--;
+        }
+        continue;
+      }
+
+      if (tok.type === 'open') {
+        const isInline = INLINE.has(tok.tag);
+        if (!isInline) out += '\n' + ind(depth);
+        out += tok.raw;
+        if (PRESERVE.has(tok.tag)) {
+          preserveDepth = depth;
+          preserveBuffer = '';
+        }
+        depth++;
+      } else if (tok.type === 'close') {
+        depth = Math.max(0, depth - 1);
+        const isInline = INLINE.has(tok.tag);
+        if (!isInline) out += '\n' + ind(depth);
+        out += tok.raw;
+      } else if (tok.type === 'void') {
+        out += '\n' + ind(depth) + tok.raw;
+      } else if (tok.type === 'comment') {
+        out += '\n' + ind(depth) + tok.raw;
+      } else if (tok.type === 'text') {
+        out += tok.raw.trim() ? tok.raw : '';
+      }
+    }
+
+    const result = out.replace(/^\n/, '').replace(/\n{3,}/g, '\n\n');
+    document.getElementById('output').value = result;
+    const lines = result.split('\n').length;
+    status.textContent = `✓ Formatlandı — ${lines} satır`;
+    status.className = 'status';
+  } catch(e) {
+    status.textContent = 'Hata: ' + e.message;
+    status.className = 'status error';
+  }
+}
+
+function minify() {
+  const input = document.getElementById('input').value;
+  const status = document.getElementById('status');
+  if (!input.trim()) {
+    status.textContent = 'Önce HTML yapıştır.';
+    status.className = 'status error';
+    return;
+  }
+  // Yorumları kaldır, boşlukları sıkıştır (script/style içini koru)
+  let result = input
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/>\s+</g, '><')
+    .trim();
+  document.getElementById('output').value = result;
+  status.textContent = `✓ Sıkıştırıldı — ${result.length} karakter`;
+  status.className = 'status';
+}
+
+function copyOutput() {
+  const out = document.getElementById('output');
+  if (!out.value) return;
+  navigator.clipboard.writeText(out.value).then(() => {
+    const status = document.getElementById('status');
+    const prev = status.textContent;
+    status.textContent = '✓ Panoya kopyalandı!';
+    setTimeout(() => { status.textContent = prev; }, 2000);
+  });
+}
+
+function clearAll() {
+  document.getElementById('input').value = '';
+  document.getElementById('output').value = '';
+  document.getElementById('status').textContent = '';
+}
+
+document.getElementById('input').addEventListener('keydown', e => {
+  if (e.ctrlKey && e.key === 'Enter') format();
+});
+</script>
+</body>
+</html>
